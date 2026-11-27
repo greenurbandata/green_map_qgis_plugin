@@ -1,0 +1,105 @@
+"""Entrada del complemento: botón en la barra de herramientas y en el menú
+«Web», que abre y cierra el panel de Green Map. Además, mientras el
+complemento está activo:
+- avisa con el motivo de la API cuando Green Map rechaza un cambio hecho en
+  QGIS (errors.py);
+- al abrir un proyecto de QGIS con capas de Green Map, las reconecta con la
+  sesión actual o pide iniciarla."""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+from qgis.core import Qgis, QgsProject
+from qgis.PyQt.QtCore import Qt
+from qgis.PyQt.QtGui import QIcon
+from qgis.PyQt.QtWidgets import QAction, QPushButton
+
+from . import layers, settings
+from .errors import SaveErrorWatcher
+from .i18n import tr
+
+ICON = str(Path(__file__).with_name("icon.svg"))
+
+
+class GreenMapPlugin:
+    def __init__(self, iface):
+        self.iface = iface
+        self.action = None
+        self.dock = None
+        self.error_watcher = None
+
+    def initGui(self) -> None:  # noqa: N802 (nombre que exige QGIS)
+        self.action = QAction(QIcon(ICON), tr("action"), self.iface.mainWindow())
+        self.action.setObjectName("GreenMapAction")
+        self.action.setCheckable(True)
+        self.action.toggled.connect(self._toggle)
+        self.iface.addToolBarIcon(self.action)
+        self.iface.addPluginToWebMenu(tr("menu"), self.action)
+        self.error_watcher = SaveErrorWatcher()
+        self.error_watcher.set_api_url(settings.api_url() if settings.authcfg() else "")
+        self.error_watcher.failed.connect(self._on_save_failed)
+        QgsProject.instance().readProject.connect(self._on_project_read)
+
+    def _ensure_dock(self):
+        if self.dock is None:
+            from .dock import GreenMapDock
+
+            self.dock = GreenMapDock(self.iface, self.iface.mainWindow(), self.error_watcher)
+            self.dock.visibilityChanged.connect(self._sync_action)
+            self.iface.addDockWidget(Qt.DockWidgetArea.RightDockWidgetArea, self.dock)
+        return self.dock
+
+    def _toggle(self, checked: bool) -> None:
+        dock = self._ensure_dock()
+        dock.setVisible(checked)
+        if checked:
+            dock.raise_()
+
+    def show_panel(self) -> None:
+        if self.action is not None:
+            self.action.setChecked(True)
+        self._ensure_dock().raise_()
+
+    def _sync_action(self, visible: bool) -> None:
+        if self.action and self.action.isChecked() != visible:
+            self.action.blockSignals(True)
+            self.action.setChecked(visible)
+            self.action.blockSignals(False)
+
+    def _on_save_failed(self, message: str) -> None:
+        self.iface.messageBar().pushMessage(
+            tr("menu"), tr("save_failed", message=message), Qgis.MessageLevel.Critical, 15)
+
+    def _on_project_read(self, *_args) -> None:
+        if not layers.green_map_layers():
+            return
+        if settings.authcfg():
+            self._ensure_dock().reconnect_layers()
+            return
+        bar = self.iface.messageBar()
+        item = bar.createMessage(tr("menu"), tr("reopen_login"))
+        button = QPushButton(tr("open_panel"))
+        button.clicked.connect(self.show_panel)
+        item.layout().addWidget(button)
+        bar.pushWidget(item, Qgis.MessageLevel.Warning, 0)
+
+    def unload(self) -> None:
+        try:
+            QgsProject.instance().readProject.disconnect(self._on_project_read)
+        except TypeError:
+            pass
+        if self.error_watcher is not None:
+            self.error_watcher.stop()
+            self.error_watcher.deleteLater()
+            self.error_watcher = None
+        if self.dock is not None:
+            self.dock.cancel_login()
+            self.iface.removeDockWidget(self.dock)
+            self.dock.deleteLater()
+            self.dock = None
+        if self.action is not None:
+            self.iface.removePluginWebMenu(tr("menu"), self.action)
+            self.iface.removeToolBarIcon(self.action)
+            self.action.deleteLater()
+            self.action = None
