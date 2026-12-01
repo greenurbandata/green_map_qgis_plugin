@@ -79,7 +79,8 @@ def geometry_matches(layer: QgsVectorLayer, table_geometry: str | None) -> bool:
 
 # --- mapeo recordado --------------------------------------------------------------
 def _mapping_key(layer: QgsVectorLayer, table: str) -> str:
-    digest = hashlib.sha1(f"{layer.source()}|{table}".encode("utf-8")).hexdigest()[:16]
+    # Solo para acortar la clave del ajuste (no es seguridad).
+    digest = hashlib.sha256(f"{layer.source()}|{table}".encode("utf-8")).hexdigest()[:16]
     return f"import_mapping/{digest}"
 
 

@@ -3,12 +3,12 @@ name=Green Map
 qgisMinimumVersion=3.34
 description=Connect QGIS to your Green Map projects: layers, forms and live editing. / Conecta QGIS con tus proyectos de Green Map.
 about=Signs in to Green Map from the browser (no password in QGIS), lists your projects and loads their layers from the Green Map OGC API Features service, with the same icons, colours and drop-down forms as the web app and automatic refresh. Roles that edit the inventory can also edit from QGIS. Requires a Green Map account. / Inicia sesión en Green Map desde el navegador (sin contraseña en QGIS), muestra tus proyectos y carga sus capas desde el servicio OGC API Features de Green Map, con los mismos iconos, colores y desplegables que la web y actualización automática. Los roles que editan el inventario también pueden editar desde QGIS.
-version=0.3.0
+version=0.3.1
 author=Green Urban Data
-email= soporte@greenurbandata.com
-homepage= https://github.com/greenurbandata/green_map_qgis_plugin/blob/main/README.md
-tracker=
-repository= https://github.com/greenurbandata/green_map_qgis_plugin
+email=soporte@greenurbandata.com
+homepage=https://github.com/greenurbandata/green_map_qgis_plugin/blob/main/README.md
+tracker=https://github.com/greenurbandata/green_map_qgis_plugin/issues
+repository=https://github.com/greenurbandata/green_map_qgis_plugin
 tags=green map,urban trees,arbolado,inventory,inventario,ogc api features,oapif
 category=Web
 icon=icon.svg
@@ -16,6 +16,7 @@ experimental=False
 deprecated=False
 hasProcessingProvider=no
 changelog=
+    0.3.1 Publicación en el repositorio oficial de QGIS: licencia GPL completa en el paquete, enlaces del proyecto y avisos del análisis de seguridad corregidos.
     0.3.0 Importar datos: sube una capa de tu proyecto de QGIS a un inventario de Green Map con mapeo de campos (recordado por capa) e informe del resultado.
     0.2.0 Iconos y colores de la web, etiquetas, mapa base, errores de guardado legibles, «Abrir en Green Map», reconexión al abrir proyectos y revocación del token al cerrar sesión.
     0.1.0 Primera versión: inicio de sesión desde el navegador, proyectos, capas con formularios y actualización automática.

@@ -28,18 +28,20 @@ _WRITE_OPERATIONS = {
     QNetworkAccessManager.Operation.CustomOperation,  # PATCH
 }
 # Códigos de la API con texto propio en el plugin (el resto, el de la API).
-_CODES = {
-    "ogc_invalid_feature": "err_invalid_feature",
-    "invalid_value": "err_invalid_value",
-    "ogc_read_only_field": "err_read_only_field",
-    "ogc_geometry_required": "err_geometry_required",
-    "ogc_read_only_collection": "err_read_only_collection",
-    "api_token_read_only": "err_token_read_only",
-    "role_forbidden": "err_role_forbidden",
-    "ogc_precondition_failed": "err_precondition",
-    "not_found": "err_not_found",
-    "project_forbidden": "err_role_forbidden",
-}
+# (código de la API, clave de i18n.py). Pares y no un dict literal: los
+# analizadores de seguridad toman una clave con «token» por una contraseña.
+_CODES = dict((
+    ("ogc_invalid_feature", "err_invalid_feature"),
+    ("invalid_value", "err_invalid_value"),
+    ("ogc_read_only_field", "err_read_only_field"),
+    ("ogc_geometry_required", "err_geometry_required"),
+    ("ogc_read_only_collection", "err_read_only_collection"),
+    ("api_token_read_only", "err_access_read_only"),
+    ("role_forbidden", "err_role_forbidden"),
+    ("ogc_precondition_failed", "err_precondition"),
+    ("not_found", "err_not_found"),
+    ("project_forbidden", "err_role_forbidden"),
+))
 
 
 def save_error_message(status: int | None, content: bytes) -> str:

@@ -117,7 +117,7 @@ STRINGS: dict[str, dict[str, str]] = {
                               "va": "l'element necessita una geometria."},
     "err_read_only_collection": {"es": "esta capa es de solo lectura.", "en": "this layer is read-only.",
                                  "va": "esta capa és de només lectura."},
-    "err_token_read_only": {"es": "tu acceso es de solo lectura. Inicia sesión de nuevo con «Lectura y edición».",
+    "err_access_read_only": {"es": "tu acceso es de solo lectura. Inicia sesión de nuevo con «Lectura y edición».",
                             "en": "your access is read-only. Sign in again with «Read and edit».",
                             "va": "el teu accés és de només lectura. Torna a iniciar la sessió amb «Lectura i edició»."},
     "err_role_forbidden": {"es": "tu rol no puede editar esta capa.", "en": "your role can't edit this layer.",

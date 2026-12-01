@@ -5,7 +5,14 @@ from __future__ import annotations
 from contextlib import contextmanager
 from datetime import datetime
 
-from qgis.core import Qgis, QgsCoordinateTransform, QgsProject, QgsRectangle
+from qgis.core import (
+    Qgis,
+    QgsCoordinateTransform,
+    QgsCsException,
+    QgsMessageLog,
+    QgsProject,
+    QgsRectangle,
+)
 from qgis.PyQt.QtCore import Qt
 from qgis.PyQt.QtWidgets import (
     QApplication,
@@ -465,11 +472,16 @@ class GreenMapDock(QDockWidget):
             rect = layer.extent()
             if rect.isEmpty() or not rect.isFinite():
                 continue
+            transform = QgsCoordinateTransform(layer.crs(), target, QgsProject.instance())
             try:
-                rect = QgsCoordinateTransform(layer.crs(), target, QgsProject.instance()).transformBoundingBox(rect)
-            except Exception:  # noqa: BLE001 (QgsCsException: se ignora esa capa)
-                continue
-            extent.combineExtentWith(rect)
+                rect = transform.transformBoundingBox(rect)
+            except QgsCsException as exc:
+                # Extensión que no se puede pasar al sistema del mapa: esa capa
+                # no cuenta para el encuadre (queda en el registro de QGIS).
+                QgsMessageLog.logMessage(f"{layer.name()}: {exc}", tr("menu"), Qgis.MessageLevel.Warning)
+                rect = None
+            if rect is not None:
+                extent.combineExtentWith(rect)
         if not extent.isEmpty() and extent.isFinite():
             extent.scale(1.05)
             canvas.setExtent(extent)
