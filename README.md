@@ -61,7 +61,7 @@ Para probarlo en QGIS de escritorio, copia (o enlaza) la carpeta `green_map/` en
 ## Publicar una versión
 
 1. Sube `version` (y `changelog`) en `green_map/metadata.txt`.
-2. `python build.py --base-url https://<web de Green Map>/qgis-plugin --out <carpeta>`: genera `green_map.zip` y `plugins.xml` (con la URL absoluta del ZIP, por eso cada entorno necesita el suyo).
+2. `python build.py --base-url https://<web de Green Map>/qgis-plugin --out <carpeta>`: genera `green_map.zip` (descarga manual), `green_map-<versión>.zip` y `plugins.xml`, que apunta al ZIP de la versión con su URL absoluta (cada entorno necesita el suyo; un nombre por versión evita que QGIS instale uno viejo de su caché).
 3. Publica los dos ficheros en esa dirección. Con la web de Green Map, en `green_map_saas_front/public/qgis-plugin/` (ignorada por git en el front: se genera al desplegar).
 
 Para el repositorio oficial de QGIS (plugins.qgis.org) hacen falta además `email`, `homepage`, `tracker` y `repository` públicos en `metadata.txt`, y la licencia GPL (ya lo es: `LICENSE`).

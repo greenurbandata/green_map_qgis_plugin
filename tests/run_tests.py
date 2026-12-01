@@ -272,7 +272,10 @@ def test_build_makes_the_zip_and_the_repository():
     assert "green_map/metadata.txt" in names and "green_map/__init__.py" in names
     assert not [n for n in names if "__pycache__" in n]
     xml = build.build_repository(out, "https://app.example.test/qgis-plugin/").read_text(encoding="utf-8")
-    assert "<download_url>https://app.example.test/qgis-plugin/green_map.zip</download_url>" in xml
+    version = build.metadata()["version"]
+    assert (out / f"green_map-{version}.zip").read_bytes() == archive.read_bytes()
+    # plugins.xml apunta al ZIP de la versión (QGIS no reutiliza uno viejo de su caché).
+    assert f"<download_url>https://app.example.test/qgis-plugin/green_map-{version}.zip</download_url>" in xml
     assert '<pyqgis_plugin name="Green Map"' in xml
 
 

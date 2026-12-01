@@ -19,7 +19,14 @@ from xml.sax.saxutils import escape
 
 ROOT = Path(__file__).resolve().parent
 PACKAGE = ROOT / "green_map"
+# Nombre estable (el botón «Descargar ZIP» de la web) y, para plugins.xml, uno
+# por versión: QGIS guarda las descargas en su caché de red y, con el mismo
+# nombre, instalaba el ZIP de una versión anterior.
 ZIP_NAME = "green_map.zip"
+
+
+def versioned_zip_name() -> str:
+    return f"green_map-{metadata()['version']}.zip"
 _SKIP = {"__pycache__", ".pytest_cache"}
 
 
@@ -30,6 +37,7 @@ def metadata() -> configparser.SectionProxy:
 
 
 def build_zip(out: Path) -> Path:
+    """green_map.zip y su copia green_map-<versión>.zip (la de plugins.xml)."""
     target = out / ZIP_NAME
     with zipfile.ZipFile(target, "w", zipfile.ZIP_DEFLATED) as archive:
         for path in sorted(PACKAGE.rglob("*")):
@@ -37,6 +45,7 @@ def build_zip(out: Path) -> Path:
             if path.is_dir() or _SKIP & set(rel.parts) or path.suffix in {".pyc", ".pyo"}:
                 continue
             archive.write(path, rel.as_posix())
+    (out / versioned_zip_name()).write_bytes(target.read_bytes())
     return target
 
 
@@ -48,9 +57,9 @@ def build_repository(out: Path, base_url: str) -> Path:
         "version": meta["version"],
         "qgis_minimum_version": meta["qgisMinimumVersion"],
         "homepage": meta.get("homepage", ""),
-        "file_name": ZIP_NAME,
+        "file_name": versioned_zip_name(),
         "author_name": meta.get("author", ""),
-        "download_url": f"{base_url.rstrip('/')}/{ZIP_NAME}",
+        "download_url": f"{base_url.rstrip('/')}/{versioned_zip_name()}",
         "tracker": meta.get("tracker", ""),
         "repository": meta.get("repository", ""),
         "tags": meta.get("tags", ""),
@@ -76,6 +85,7 @@ def main() -> None:
     out = Path(args.out)
     out.mkdir(parents=True, exist_ok=True)
     print(build_zip(out))
+    print(out / versioned_zip_name())
     print(build_repository(out, args.base_url))
 
 
