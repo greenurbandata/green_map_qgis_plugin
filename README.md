@@ -4,7 +4,7 @@ Complemento de QGIS que conecta con los proyectos de Green Map en pocos clics:
 
 1. **Iniciar sesión** desde el navegador. La web de Green Map pide autorizar QGIS y entrega un token personal al complemento; QGIS nunca ve la contraseña, funciona con las cuentas de Google y no cierra la sesión de la web.
 2. **Elegir el proyecto** entre los de la cuenta.
-3. **Cargar las capas**. Llegan del servicio OGC API Features de Green Map, agrupadas, con los mismos desplegables que la web (zonas verdes, especies, materiales…), los nombres de campo en el idioma de QGIS y los campos calculados de solo lectura. Se recargan solas cada N minutos, así lo que se cambia en la web aparece sin pulsar F5.
+3. **Cargar las capas**. Llegan del servicio OGC API Features de Green Map, agrupadas, con los mismos desplegables que la web (zonas verdes, especies, materiales…), los nombres de campo en el idioma de QGIS y los campos calculados de solo lectura. Se recargan solas cada N minutos, así lo que se cambia en la web aparece sin pulsar F5. La capa de riesgos lleva el formulario en pestañas (las secciones de la ficha EVRA de la web) y, si también está cargado el arbolado, una relación árbol → evaluaciones: la ficha del árbol enseña sus evaluaciones y el árbol de una evaluación se elige en el mapa (el formulario se oculta mientras lo eliges, y sus botones explican qué hacen al pasar el ratón). En los proyectos con Mergin, los riesgos son de solo lectura (solo llegan desde Mergin).
 
 Además:
 - **Iconos y colores de la web**, con los estilos propios del proyecto («Iconos y colores del mapa»). Se pueden desactivar para conservar una simbología propia.
@@ -41,7 +41,8 @@ La web de Green Map enseña los dos enlaces en «Conexión con QGIS».
 | Errores de guardado legibles (`QgsNetworkAccessManager.setReplyPreprocessor`) | `green_map/errors.py` |
 | Cerrar sesión: `DELETE /api/v1/ogc/token` | `green_map/api.py` |
 | Importar una capa (GeoPackage temporal en EPSG:4326 → `/ogc/projects/{id}/imports/…`) | `green_map/importer.py`, `green_map/import_dialog.py` |
-| Panel | `green_map/dock.py` |
+| Panel (icono y candado de cada capa con `x-green-map` de `/collections`) | `green_map/dock.py`, `green_map/ui.py` |
+| Ayudas del formulario: bocadillos del campo «Árbol» y ocultarlo al elegir en el mapa | `green_map/form_helper.py` |
 
 El contrato de la API está en `green_map_saas_api/docs/ARCHITECTURE.md` (§ Conexión con QGIS) y las decisiones en `docs/DECISIONS.md` de la API y del front (2026-11-27).
 

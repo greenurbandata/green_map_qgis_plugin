@@ -179,6 +179,51 @@ def test_apply_form_sets_aliases_dropdowns_and_read_only_fields():
     assert layer.editorWidgetSetup(fields.indexOf("id_zone")).type() != "ValueMap"
 
 
+def test_form_groups_become_tabs():
+    from qgis.core import Qgis
+
+    layer = _memory_layer()
+    form = {"fields": FORM["fields"], "groups": [
+        {"name": "Árbol y vinculación", "fields": ["id", "tree_code", "missing"]},
+        {"name": "Datos generales", "fields": ["type", "status"]},
+        {"name": "Vacía", "fields": ["missing"]},
+    ]}
+    layers.apply_form(layer, form)
+    config = layer.editFormConfig()
+    assert config.layout() == Qgis.AttributeFormLayout.DragAndDrop
+    tabs = config.tabs()
+    assert [tab.name() for tab in tabs] == ["Árbol y vinculación", "Datos generales"]
+    assert [child.name() for child in tabs[0].children()] == ["id", "tree_code"]
+    assert [child.name() for child in tabs[1].children()] == ["type", "status"]
+    # Otra vez: no se duplican.
+    layers.apply_form(layer, form)
+    assert len(layer.editFormConfig().tabs()) == 2
+
+
+def test_risks_are_related_to_their_trees():
+    project = QgsProject.instance()
+    project.clear()
+    trees = QgsVectorLayer("Point?crs=EPSG:4326&field=id:integer&field=tree_code:string", "arbolado", "memory")
+    risks = QgsVectorLayer("Point?crs=EPSG:4326&field=id:integer&field=id_tree:integer", "riesgos", "memory")
+    assert layers.link_risks_to_trees(3, "Evaluaciones de riesgo") is None
+    for layer, cid in ((trees, "vegetation"), (risks, "risks")):
+        layer.setCustomProperty(layers.PROP_PROJECT, "3")
+        layer.setCustomProperty(layers.PROP_COLLECTION, cid)
+    layers.add_to_project([trees], "Alzira")
+    assert layers.link_risks_to_trees(3, "Evaluaciones de riesgo") is None  # sin riesgos
+    layers.add_to_project([risks], "Alzira")
+    relation = layers.link_risks_to_trees(3, "Evaluaciones de riesgo")
+    assert relation is not None and relation.isValid()
+    assert relation.referencedLayerId() == trees.id() and relation.referencingLayerId() == risks.id()
+    assert relation.fieldPairs() == {"id_tree": "id"}
+    setup = risks.editorWidgetSetup(risks.fields().indexOf("id_tree"))
+    assert setup.type() == "RelationReference" and setup.config()["Relation"] == relation.id()
+    # Otra vez: la misma relación, sin duplicar.
+    layers.link_risks_to_trees(3, "Evaluaciones de riesgo")
+    assert list(project.relationManager().relations()) == [layers.risk_relation_id(3)]
+    project.clear()
+
+
 def test_auto_refresh_reloads_the_data():
     from qgis.core import Qgis
 
@@ -322,6 +367,8 @@ def test_reconnect_changes_only_the_authentication():
     layers.reconnect(layer, "new5678")
     parsed = QgsDataSourceUri(layer.source())
     assert parsed.authConfigId() == "new5678" and parsed.param("typename") == "vegetation"
+    # Con su dirección se vuelve a pedir el formulario tras iniciar sesión.
+    assert layers.project_url(layer) == "http://127.0.0.1:9/api/v1/ogc/projects/3"
 
 
 def test_basemap_goes_to_the_bottom():

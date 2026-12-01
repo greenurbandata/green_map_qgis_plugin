@@ -16,6 +16,8 @@ green_map/          # el paquete que se instala en QGIS (lo que va en el ZIP)
 ├── importer.py     # importar una capa: exportar, mapeo recordado, informe
 ├── import_dialog.py # diálogo «Importar datos»
 ├── errors.py       # errores de guardado legibles (preprocesador de respuestas)
+├── form_helper.py  # bocadillos del campo «Árbol» y ocultar el formulario al elegir en el mapa
+├── ui.py           # aspecto del panel: acento verde, estado de sesión, iconos de capa
 ├── settings.py     # QgsSettings «green_map/»
 └── i18n.py         # textos es/en/va (QGIS llama «ca» al valenciano)
 tests/run_tests.py  # tests sin interfaz con el Python de QGIS

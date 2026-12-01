@@ -4,7 +4,9 @@ complemento está activo:
 - avisa con el motivo de la API cuando Green Map rechaza un cambio hecho en
   QGIS (errors.py);
 - al abrir un proyecto de QGIS con capas de Green Map, las reconecta con la
-  sesión actual o pide iniciarla."""
+  sesión actual o pide iniciarla;
+- ayuda en sus formularios: bocadillos en los botones del campo «Árbol» y el
+  formulario se oculta mientras se elige el árbol en el mapa (form_helper.py)."""
 
 from __future__ import annotations
 
@@ -17,6 +19,7 @@ from qgis.PyQt.QtWidgets import QAction, QPushButton
 
 from . import layers, settings
 from .errors import SaveErrorWatcher
+from .form_helper import FormHelper
 from .i18n import tr
 
 ICON = str(Path(__file__).with_name("icon.svg"))
@@ -28,6 +31,7 @@ class GreenMapPlugin:
         self.action = None
         self.dock = None
         self.error_watcher = None
+        self.form_helper = None
 
     def initGui(self) -> None:  # noqa: N802 (nombre que exige QGIS)
         self.action = QAction(QIcon(ICON), tr("action"), self.iface.mainWindow())
@@ -40,6 +44,7 @@ class GreenMapPlugin:
         self.error_watcher.set_api_url(settings.api_url() if settings.authcfg() else "")
         self.error_watcher.failed.connect(self._on_save_failed)
         QgsProject.instance().readProject.connect(self._on_project_read)
+        self.form_helper = FormHelper(self.iface)
 
     def _ensure_dock(self):
         if self.dock is None:
@@ -89,6 +94,10 @@ class GreenMapPlugin:
             QgsProject.instance().readProject.disconnect(self._on_project_read)
         except TypeError:
             pass
+        if self.form_helper is not None:
+            self.form_helper.stop()
+            self.form_helper.deleteLater()
+            self.form_helper = None
         if self.error_watcher is not None:
             self.error_watcher.stop()
             self.error_watcher.deleteLater()

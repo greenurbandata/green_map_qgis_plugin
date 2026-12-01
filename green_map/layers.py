@@ -6,6 +6,11 @@ formulario y actualización automática.
 - Formulario: `GET …/collections/{capa}/form?lang=…` (API, ogc_form_service.py):
   nombres visibles, campos de solo lectura y desplegables («Mapa de valores»)
   con el valor que guarda la web.
+- Pestañas: si el formulario trae `groups` (riesgos: más de 200 campos), se
+  monta en pestañas («Arrastrar y soltar»), con las secciones de la web.
+- Riesgos: con el arbolado y los riesgos del mismo proyecto cargados, una
+  relación árbol → evaluaciones (`id` ↔ `id_tree`): la ficha del árbol
+  enseña sus evaluaciones y el árbol de una evaluación se elige en el mapa.
 - Actualización: cada N minutos QGIS vuelve a pedir los datos
   (Qgis.AutoRefreshMode.ReloadData, QGIS ≥ 3.34), así lo que se borra o cambia
   en la web aparece sin pulsar F5.
@@ -18,9 +23,13 @@ from __future__ import annotations
 
 from qgis.core import (
     Qgis,
+    QgsAttributeEditorContainer,
+    QgsAttributeEditorField,
     QgsDataSourceUri,
+    QgsEditFormConfig,
     QgsEditorWidgetSetup,
     QgsProject,
+    QgsRelation,
     QgsValueMapFieldFormatter,
     QgsVectorLayer,
     QgsWkbTypes,
@@ -77,8 +86,74 @@ def apply_form(layer: QgsVectorLayer, form: dict) -> int:
             # Antes tenía desplegable y ahora no (lista vacía): texto libre.
             layer.setEditorWidgetSetup(index, QgsEditorWidgetSetup())
         done += 1
+    if form.get("groups"):
+        _apply_tabs(config, fields, form["groups"])
     layer.setEditFormConfig(config)
     return done
+
+
+def _apply_tabs(config: QgsEditFormConfig, fields, groups: list[dict]) -> None:
+    """Formulario en pestañas («Arrastrar y soltar»), una por grupo de la API,
+    con sus campos en orden. Los campos que no están en la capa se saltan."""
+    config.clearTabs()
+    root = config.invisibleRootContainer()
+    for group in groups:
+        names = [name for name in group.get("fields", []) if fields.indexOf(name) >= 0]
+        if not names:
+            continue
+        tab = QgsAttributeEditorContainer(str(group.get("name") or ""), root)
+        tab.setType(Qgis.AttributeEditorContainerType.Tab)
+        for name in names:
+            tab.addChildElement(QgsAttributeEditorField(name, fields.indexOf(name), tab))
+        config.addTab(tab)
+    config.setLayout(Qgis.AttributeFormLayout.DragAndDrop)
+
+
+def _collection_layer(id_project: int, collection_id: str) -> QgsVectorLayer | None:
+    return next(
+        (layer for layer in loaded_layers(id_project)
+         if layer.customProperty(PROP_COLLECTION, "") == collection_id),
+        None,
+    )
+
+
+def risk_relation_id(id_project: int) -> str:
+    return f"green_map_{id_project}_tree_risks"
+
+
+def link_risks_to_trees(id_project: int, name: str) -> QgsRelation | None:
+    """Relación arbolado → evaluaciones de riesgo del proyecto (si las dos capas
+    están cargadas): la ficha del árbol lista sus evaluaciones y, en la capa de
+    riesgos, «Árbol» se elige del arbolado (widget «Referencia a relación»).
+    Si ya existe con las mismas capas, no hace nada."""
+    trees = _collection_layer(id_project, "vegetation")
+    risks = _collection_layer(id_project, "risks")
+    if trees is None or risks is None:
+        return None
+    manager = QgsProject.instance().relationManager()
+    rel_id = risk_relation_id(id_project)
+    current = manager.relation(rel_id)
+    same_layers = current.referencingLayerId() == risks.id() and current.referencedLayerId() == trees.id()
+    if current.isValid() and same_layers:
+        return current
+    if current.isValid() or rel_id in manager.relations():
+        manager.removeRelation(rel_id)
+    relation = QgsRelation()
+    relation.setId(rel_id)
+    relation.setName(name)
+    relation.setReferencingLayer(risks.id())
+    relation.setReferencedLayer(trees.id())
+    relation.addFieldPair("id_tree", "id")
+    if not relation.isValid():
+        return None
+    manager.addRelation(relation)
+    index = risks.fields().indexOf("id_tree")
+    if index >= 0:
+        risks.setEditorWidgetSetup(index, QgsEditorWidgetSetup("RelationReference", {
+            "Relation": rel_id, "AllowNULL": True, "ShowForm": False, "ShowOpenFormButton": True,
+            "MapIdentification": True, "ReadOnly": False, "OrderByValue": True,
+        }))
+    return relation
 
 
 def set_auto_refresh(layer: QgsVectorLayer, minutes: int) -> None:
@@ -138,6 +213,12 @@ def needs_reconnect(layer: QgsVectorLayer, authcfg: str) -> bool:
     """La capa usa otra autenticación (sesión anterior o de otro equipo) o no
     se pudo abrir."""
     return QgsDataSourceUri(layer.source()).authConfigId() != authcfg or not layer.isValid()
+
+
+def project_url(layer: QgsVectorLayer) -> str:
+    """Dirección del proyecto en el servicio OGC (`…/ogc/projects/{id}`), la
+    misma con la que se creó la capa."""
+    return QgsDataSourceUri(layer.source()).param("url") or ""
 
 
 def reconnect(layer: QgsVectorLayer, authcfg: str) -> None:

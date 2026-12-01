@@ -3,7 +3,7 @@ name=Green Map
 qgisMinimumVersion=3.34
 description=Connect QGIS to your Green Map projects: layers, forms and live editing. / Conecta QGIS con tus proyectos de Green Map.
 about=Signs in to Green Map from the browser (no password in QGIS), lists your projects and loads their layers from the Green Map OGC API Features service, with the same icons, colours and drop-down forms as the web app and automatic refresh. Roles that edit the inventory can also edit from QGIS. Requires a Green Map account. / Inicia sesión en Green Map desde el navegador (sin contraseña en QGIS), muestra tus proyectos y carga sus capas desde el servicio OGC API Features de Green Map, con los mismos iconos, colores y desplegables que la web y actualización automática. Los roles que editan el inventario también pueden editar desde QGIS.
-version=0.3.1
+version=0.5.1
 author=Green Urban Data
 email=soporte@greenurbandata.com
 homepage=https://github.com/greenurbandata/green_map_qgis_plugin/blob/main/README.md
@@ -16,6 +16,10 @@ experimental=False
 deprecated=False
 hasProcessingProvider=no
 changelog=
+    0.5.1 Corregido: los bocadillos del campo «Árbol» y ocultar el formulario al elegir el árbol en el mapa no se activaban en el formulario de QGIS.
+    0.5.0 Panel renovado: cabecera con el estado de la sesión, capas con su icono de geometría y candado si son de solo lectura, «Cargar capas» destacado, acciones con icono y bocadillo, opciones plegables y la dirección de la web solo al iniciar sesión.
+    0.4.1 Al volver a iniciar sesión se recargan los formularios (los permisos del token nuevo). En el campo «Árbol» de los riesgos: bocadillos en sus botones y el formulario se oculta mientras eliges el árbol en el mapa.
+    0.4.0 Riesgos: la capa de evaluaciones se edita desde QGIS (salvo en proyectos con Mergin), formulario en pestañas como la ficha de la web, nueva capa «Arbolado y riesgo» y relación árbol → evaluaciones.
     0.3.1 Publicación en el repositorio oficial de QGIS: licencia GPL completa en el paquete, enlaces del proyecto y avisos del análisis de seguridad corregidos.
     0.3.0 Importar datos: sube una capa de tu proyecto de QGIS a un inventario de Green Map con mapeo de campos (recordado por capa) e informe del resultado.
     0.2.0 Iconos y colores de la web, etiquetas, mapa base, errores de guardado legibles, «Abrir en Green Map», reconexión al abrir proyectos y revocación del token al cerrar sesión.
