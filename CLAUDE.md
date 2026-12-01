@@ -21,7 +21,7 @@ green_map/          # el paquete que se instala en QGIS (lo que va en el ZIP)
 ├── settings.py     # QgsSettings «green_map/»
 └── i18n.py         # textos es/en/va (QGIS llama «ca» al valenciano)
 tests/run_tests.py  # tests sin interfaz con el Python de QGIS
-build.py            # green_map.zip, green_map-<versión>.zip y plugins.xml
+build.py            # green_map.zip + plugins.xml (descarga con ?v=<versión>)
 ```
 
 ## Comandos
