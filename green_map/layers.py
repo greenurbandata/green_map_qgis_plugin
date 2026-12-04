@@ -17,6 +17,13 @@ formulario y actualización automática.
 
 Cada capa lleva las propiedades `green_map/project` y `green_map/collection`
 para reconocerla después (no duplicarla, actualizar su formulario).
+
+Filtro por zona (2026-12-03): la capa se carga desde
+`…/projects/{id}/in/{zona}` (api.scoped_url) y solo baja lo que toca la zona;
+`green_map/scope` guarda el nombre de la zona.
+
+Sin conexión (offline.py): QGIS pasa las capas a un GeoPackage y les deja la
+propiedad `isOfflineEditable`; no se reconectan ni se recargan mientras tanto.
 """
 
 from __future__ import annotations
@@ -37,6 +44,13 @@ from qgis.core import (
 
 PROP_PROJECT = "green_map/project"
 PROP_COLLECTION = "green_map/collection"
+# Huella de `/revisions` que sigue la capa (las zonas que son puntos, la de `zones`).
+PROP_REVISION = "green_map/revision"
+# Zona por la que se filtró la capa al cargarla (su nombre), si se filtró.
+PROP_SCOPE = "green_map/scope"
+# Propiedades que deja QGIS en las capas que pasa a sin conexión.
+PROP_OFFLINE = "isOfflineEditable"
+PROP_REMOTE_SOURCE = "remoteSource"
 PROVIDER = "OAPIF"
 # Orden en el panel de capas: puntos arriba, polígonos abajo.
 _GEOMETRY_ORDER = {
@@ -70,7 +84,10 @@ def apply_form(layer: QgsVectorLayer, form: dict) -> int:
         layer.setFieldAlias(index, field.get("alias") or field["name"])
         config.setReadOnly(index, bool(field.get("read_only")))
         options = field.get("options") or []
-        if options:
+        if field.get("hidden"):
+            # Huella del elemento (avisos de conflicto): no se enseña.
+            layer.setEditorWidgetSetup(index, QgsEditorWidgetSetup("Hidden", {}))
+        elif options:
             entries = []
             if field.get("allow_null", True):
                 entries.append({null_label: QgsValueMapFieldFormatter.NULL_VALUE})
@@ -179,15 +196,79 @@ def project_group(name: str):
     return group if group is not None else root.insertGroup(0, name)
 
 
+def _mark(layer: QgsVectorLayer, id_project: int, collection: dict) -> QgsVectorLayer:
+    layer.setCustomProperty(PROP_PROJECT, str(id_project))
+    layer.setCustomProperty(PROP_COLLECTION, collection["id"])
+    revision = (collection.get("x-green-map") or {}).get("revision") or collection["id"]
+    layer.setCustomProperty(PROP_REVISION, revision)
+    return layer
+
+
 def create_layer(project_url: str, id_project: int, collection: dict, authcfg: str) -> QgsVectorLayer:
     layer = QgsVectorLayer(
         layer_uri(project_url, collection["id"], authcfg),
         collection.get("title") or collection["id"],
         PROVIDER,
     )
-    layer.setCustomProperty(PROP_PROJECT, str(id_project))
-    layer.setCustomProperty(PROP_COLLECTION, collection["id"])
-    return layer
+    return _mark(layer, id_project, collection)
+
+
+LOAD_TIMEOUT_MS = 180_000
+
+
+def create_layers(project_url: str, id_project: int, collections: list[dict], authcfg: str,
+                  scope_label: str = "") -> list:
+    """Crea las capas a la vez, una tarea de QGIS por capa, y devuelve
+    [(colección, capa)] en el orden pedido. Al crear una capa OAPIF, QGIS hace
+    unas siete peticiones seguidas (portada, definición, conformidad, colección,
+    primeros elementos y dos OPTIONS): en paralelo, cargar un proyecto pasa de
+    sumar todas a tardar poco más que la capa más lenta (2026-12-03).
+
+    La capa se crea en el hilo de la tarea y se pasa al principal antes de
+    devolverla. Si una tarea no termina a tiempo, esa capa se crea aquí."""
+    from qgis.core import QgsApplication, QgsTask
+    from qgis.PyQt.QtCore import QCoreApplication, QElapsedTimer, QEventLoop, QTimer
+
+    results: dict[str, QgsVectorLayer] = {}
+    main_thread = QCoreApplication.instance().thread()
+
+    def title(collection) -> str:
+        name = collection.get("title") or collection["id"]
+        return f"{name} · {scope_label}" if scope_label else name
+
+    def build(task, collection):
+        layer = QgsVectorLayer(layer_uri(project_url, collection["id"], authcfg), title(collection), PROVIDER)
+        layer.moveToThread(main_thread)
+        results[collection["id"]] = layer
+        return True
+
+    tasks = []
+    for collection in collections:
+        task = QgsTask.fromFunction(f"Green Map: {collection.get('title') or collection['id']}",
+                                    build, collection=collection, flags=QgsTask.Flag.Silent)
+        tasks.append(task)
+        QgsApplication.taskManager().addTask(task)
+
+    loop = QEventLoop()
+    clock = QElapsedTimer()
+    clock.start()
+    timer = QTimer()
+    timer.timeout.connect(lambda: loop.quit() if (len(results) == len(collections)
+                                                  or clock.elapsed() > LOAD_TIMEOUT_MS) else None)
+    timer.start(25)
+    loop.exec()
+    timer.stop()
+
+    out = []
+    for collection in collections:
+        layer = results.get(collection["id"])
+        if layer is None:
+            layer = QgsVectorLayer(layer_uri(project_url, collection["id"], authcfg), title(collection), PROVIDER)
+        _mark(layer, id_project, collection)
+        if scope_label:
+            layer.setCustomProperty(PROP_SCOPE, scope_label)
+        out.append((collection, layer))
+    return out
 
 
 def add_to_project(layers: list[QgsVectorLayer], group_name: str) -> None:
@@ -201,12 +282,35 @@ def add_to_project(layers: list[QgsVectorLayer], group_name: str) -> None:
 
 
 # --- reconexión al abrir un proyecto de QGIS ---------------------------------------
+def is_offline(layer: QgsVectorLayer) -> bool:
+    """Capa pasada a sin conexión (GeoPackage local)."""
+    return bool(layer.customProperty(PROP_OFFLINE, False))
+
+
 def green_map_layers() -> list[QgsVectorLayer]:
-    """Capas de Green Map del proyecto de QGIS abierto (de cualquier proyecto)."""
+    """Capas de Green Map del proyecto de QGIS abierto (de cualquier proyecto),
+    conectadas al servicio (no las que están sin conexión)."""
     return [
         layer for layer in QgsProject.instance().mapLayers().values()
         if isinstance(layer, QgsVectorLayer) and layer.customProperty(PROP_PROJECT, "") != ""
+        and not is_offline(layer)
     ]
+
+
+def offline_layers() -> list[QgsVectorLayer]:
+    """Capas de Green Map que están sin conexión."""
+    return [
+        layer for layer in QgsProject.instance().mapLayers().values()
+        if isinstance(layer, QgsVectorLayer) and layer.customProperty(PROP_PROJECT, "") != ""
+        and is_offline(layer)
+    ]
+
+
+def remote_url(layer: QgsVectorLayer) -> str:
+    """Servicio del que viene una capa, también si está sin conexión."""
+    if is_offline(layer):
+        return QgsDataSourceUri(str(layer.customProperty(PROP_REMOTE_SOURCE, ""))).param("url") or ""
+    return project_url(layer)
 
 
 def needs_reconnect(layer: QgsVectorLayer, authcfg: str) -> bool:
@@ -251,6 +355,25 @@ def add_web_action(layer: QgsVectorLayer, web_url: str, title: str) -> None:
                        {"Feature", "Canvas", "Field"})
     manager.addAction(action)
 
+
+
+# Se reconoce por la orden (el título va en el idioma de QGIS).
+HISTORY_COMMAND = ("from green_map import history; "
+                   "history.show_history('[% @layer_id %]', '[% \"id\" %]')")
+
+
+def add_history_action(layer: QgsVectorLayer, title: str) -> None:
+    """Acción «Historial» (history.py): quién cambió el elemento y cuándo.
+    Pasa también a la copia sin conexión (QGIS copia las acciones)."""
+    from qgis.core import QgsAction
+
+    manager = layer.actions()
+    for action in manager.actions():
+        if "from green_map import history" in action.command():
+            manager.removeAction(action.id())
+    action = QgsAction(Qgis.AttributeActionType.GenericPython, title, HISTORY_COMMAND, "", False,
+                       title, {"Feature", "Canvas", "Field"})
+    manager.addAction(action)
 
 # --- mapas base ---------------------------------------------------------------------
 BASEMAPS = {

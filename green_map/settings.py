@@ -7,7 +7,9 @@ from __future__ import annotations
 from qgis.core import QgsSettings
 
 _PREFIX = "green_map/"
-DEFAULT_REFRESH_MINUTES = 5
+# Cada cuánto se buscan cambios (refresh.py: una petición pequeña; solo se
+# recargan las capas que cambian).
+DEFAULT_REFRESH_MINUTES = 1
 
 
 def _settings() -> QgsSettings:

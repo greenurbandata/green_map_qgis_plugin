@@ -4,9 +4,13 @@ Complemento de QGIS que conecta con los proyectos de Green Map en pocos clics:
 
 1. **Iniciar sesión** desde el navegador. La web de Green Map pide autorizar QGIS y entrega un token personal al complemento; QGIS nunca ve la contraseña, funciona con las cuentas de Google y no cierra la sesión de la web.
 2. **Elegir el proyecto** entre los de la cuenta.
-3. **Cargar las capas**. Llegan del servicio OGC API Features de Green Map, agrupadas, con los mismos desplegables que la web (zonas verdes, especies, materiales…), los nombres de campo en el idioma de QGIS y los campos calculados de solo lectura. Se recargan solas cada N minutos, así lo que se cambia en la web aparece sin pulsar F5. La capa de riesgos lleva el formulario en pestañas (las secciones de la ficha EVRA de la web) y, si también está cargado el arbolado, una relación árbol → evaluaciones: la ficha del árbol enseña sus evaluaciones y el árbol de una evaluación se elige en el mapa (el formulario se oculta mientras lo eliges, y sus botones explican qué hacen al pasar el ratón). En los proyectos con Mergin, los riesgos son de solo lectura (solo llegan desde Mergin).
+3. **Cargar las capas**. Llegan del servicio OGC API Features de Green Map, agrupadas, con los mismos desplegables que la web (zonas verdes, especies, materiales…), los nombres de campo en el idioma de QGIS y los campos calculados de solo lectura. Las capas se crean a la vez (en paralelo) y sus formularios y estilos llegan en una sola petición. Cada minuto (configurable) el plugin pregunta qué capas han cambiado y recarga solo esas, así lo que se cambia en la web aparece sin pulsar F5 y sin volver a descargarlo todo. La capa de riesgos lleva el formulario en pestañas (las secciones de la ficha EVRA de la web) y, si también está cargado el arbolado, una relación árbol → evaluaciones: la ficha del árbol enseña sus evaluaciones y el árbol de una evaluación se elige en el mapa (el formulario se oculta mientras lo eliges, y sus botones explican qué hacen al pasar el ratón). En los proyectos con Mergin, los riesgos son de solo lectura (solo llegan desde Mergin).
 
 Además:
+- **Cargar solo una zona**: en «Cargar», una zona verde, un distrito o una zona de actuación. Solo se descarga lo que toca esa zona (la capa sale como «Arbolado · Parque del Pla», en su propio grupo). Útil en proyectos grandes y para salir al campo.
+- **Trabajar sin conexión**: el botón «Sin conexión» guarda las capas cargadas del proyecto en un GeoPackage y las cambia por las locales; se editan igual, sin red. Guarda el proyecto de QGIS para seguir otro día. Al volver, «Sincronizar» sube a Green Map lo cambiado (altas, cambios y borrados) y vuelve a conectar las capas. Si algo no se puede subir, sigues sin conexión con lo que falta.
+- **Avisos de conflicto**: si otra persona cambia en Green Map un elemento que estás editando, se avisa en la barra de mensajes; al guardar eliges «Guardar los míos» o «Quedarme con los suyos». Al sincronizar lo editado sin conexión, igual: o subes los tuyos o no se sube nada.
+- **Historial de un elemento**: con «Identificar», clic derecho en el elemento ▸ «Historial» (o en el formulario, «Acciones»). Enseña quién lo cambió, cuándo, desde dónde (web, QGIS o Mergin) y qué campos, con su valor de antes y el de después. Empieza el día que se activa en Green Map (`sql/2026-12-03_historial_cambios.sql` en la API).
 - **Iconos y colores de la web**, con los estilos propios del proyecto («Iconos y colores del mapa»). Se pueden desactivar para conservar una simbología propia.
 - **Etiquetas** (código del árbol, nombre de la zona…) con una casilla.
 - **Mapa base** (OpenStreetMap u ortofoto PNOA) al cargar en un proyecto de QGIS vacío, o con «+».
@@ -42,6 +46,10 @@ La web de Green Map enseña los dos enlaces en «Conexión con QGIS».
 | Cerrar sesión: `DELETE /api/v1/ogc/token` | `green_map/api.py` |
 | Importar una capa (GeoPackage temporal en EPSG:4326 → `/ogc/projects/{id}/imports/…`) | `green_map/importer.py`, `green_map/import_dialog.py` |
 | Panel (icono y candado de cada capa con `x-green-map` de `/collections`) | `green_map/dock.py`, `green_map/ui.py` |
+| Cargar solo una zona (`GET …/scopes`, capas desde `…/projects/{id}/in/{zona}`) | `green_map/api.py`, `green_map/dock.py` |
+| Avisos de conflicto (`gm_version` de cada elemento y `GET …/collections/{capa}/versions?ids=`) | `green_map/conflicts.py` |
+| Historial de un elemento (`GET …/collections/{capa}/items/{id}/history`; acción de Python de la capa) | `green_map/history.py`, `green_map/layers.py` |
+| Sin conexión (`QgsOfflineEditing` para el GeoPackage; la subida la hace el complemento con la API) | `green_map/offline.py` |
 | Ayudas del formulario: bocadillos del campo «Árbol» y ocultarlo al elegir en el mapa | `green_map/form_helper.py` |
 
 El contrato de la API está en `green_map_saas_api/docs/ARCHITECTURE.md` (§ Conexión con QGIS) y las decisiones en `docs/DECISIONS.md` de la API y del front (2026-11-27).

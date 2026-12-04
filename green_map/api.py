@@ -159,3 +159,112 @@ def import_mapping(project_url: str, import_id: str, mapping: dict, authcfg: str
 
 def import_confirm(project_url: str, import_id: str, authcfg: str, lang: str) -> dict:
     return _send("POST", f"{project_url}/imports/{import_id}/confirm", authcfg, params={"lang": lang})
+
+
+def qgis_layers(project_url: str, collection_ids: list[str], authcfg: str, lang: str) -> dict | None:
+    """Formulario y estilo de varias capas en una petición: {forms, styles,
+    errors}. None si la API es anterior (sin la ruta): entonces se piden capa a
+    capa."""
+    try:
+        return get_json(f"{project_url}/qgis-layers", authcfg,
+                        {"collections": ",".join(collection_ids), "lang": lang})
+    except ApiError as exc:
+        if exc.status == 404:
+            return None
+        raise
+
+
+def revisions_url(project_url: str) -> str:
+    """Huellas de las capas del proyecto ({"revisions": {capa: huella}})."""
+    return f"{project_url}/revisions"
+
+
+# --- filtro por zona (2026-12-03) ------------------------------------------------------
+def scoped_url(project_url: str, scope: str) -> str:
+    """Servicio del proyecto filtrado por una zona (`gz-<id>`, `d-<id>`, `z-<id>`):
+    las capas cargadas desde aquí solo bajan lo que toca esa zona."""
+    return f"{project_url}/in/{scope}" if scope else project_url
+
+
+def scopes(project_url: str, authcfg: str) -> dict:
+    """{green_zones|districts|zones: [{scope, label}]}. Vacío con una API
+    anterior (sin la ruta)."""
+    try:
+        return get_json(f"{project_url}/scopes", authcfg).get("scopes", {})
+    except ApiError as exc:
+        if exc.status == 404:
+            return {}
+        raise
+
+
+# --- versiones de los elementos y escrituras (conflictos y sin conexión) ---------------
+VERSION_CHUNK = 500
+
+
+def versions(project_url: str, collection_id: str, ids: list[int], authcfg: str) -> dict[str, str | None]:
+    """`gm_version` actual de cada id (None si ya no existe en Green Map)."""
+    out: dict[str, str | None] = {}
+    wanted = sorted({int(i) for i in ids})
+    for start in range(0, len(wanted), VERSION_CHUNK):
+        chunk = wanted[start:start + VERSION_CHUNK]
+        data = get_json(f"{project_url}/collections/{collection_id}/versions", authcfg,
+                        {"ids": ",".join(str(i) for i in chunk)})
+        out.update(data.get("versions", {}))
+    return out
+
+
+def item(project_url: str, collection_id: str, feature_id: int, authcfg: str) -> dict:
+    return get_json(f"{project_url}/collections/{collection_id}/items/{feature_id}", authcfg)
+
+
+def send(method: str, url: str, authcfg: str = "", body: dict | None = None,
+         timeout_ms: int = 60_000) -> tuple[int, bytes, str]:
+    """Petición con cualquier verbo (PATCH incluido, que QgsBlockingNetworkRequest
+    no tiene). Devuelve (estado, cuerpo, Location)."""
+    from qgis.core import QgsApplication, QgsNetworkAccessManager
+    from qgis.PyQt.QtCore import QByteArray, QEventLoop, QTimer
+    from qgis.PyQt.QtNetwork import QNetworkReply
+
+    request = QNetworkRequest(QUrl(url))
+    request.setRawHeader(b"Accept", b"application/json")
+    data = QByteArray(json.dumps(body).encode("utf-8") if body is not None else b"")
+    if body is not None:
+        request.setHeader(QNetworkRequest.KnownHeaders.ContentTypeHeader, "application/geo+json")
+    if authcfg:
+        QgsApplication.authManager().updateNetworkRequest(request, authcfg)
+    reply = QgsNetworkAccessManager.instance().sendCustomRequest(request, method.encode("ascii"), data)
+    if not reply.isFinished():
+        loop = QEventLoop()
+        reply.finished.connect(loop.quit)
+        QTimer.singleShot(timeout_ms, loop.quit)
+        loop.exec()
+    if not reply.isFinished():
+        reply.abort()
+        reply.deleteLater()
+        raise ApiError(f"Timeout: {method} {url}")
+    status = reply.attribute(QNetworkRequest.Attribute.HttpStatusCodeAttribute) or 0
+    content = bytes(reply.readAll())
+    location = bytes(reply.rawHeader(b"Location")).decode("utf-8", "replace")
+    error = reply.error()
+    message = reply.errorString()
+    reply.deleteLater()
+    if status >= 400 or (not status and error != QNetworkReply.NetworkError.NoError):
+        code, detail = _error_message(content)
+        raise ApiError(detail or message or f"HTTP {status}", status or None, code)
+    return status, content, location
+
+
+def create_item(project_url: str, collection_id: str, feature: dict, authcfg: str) -> int | None:
+    """Alta; devuelve el id nuevo (de `Location`)."""
+    _status, _content, location = send("POST", f"{project_url}/collections/{collection_id}/items",
+                                       authcfg, feature)
+    tail = location.rstrip("/").rsplit("/", 1)[-1]
+    return int(tail) if tail.isdigit() else None
+
+
+def patch_item(project_url: str, collection_id: str, feature_id: int, changes: dict, authcfg: str) -> None:
+    send("PATCH", f"{project_url}/collections/{collection_id}/items/{feature_id}", authcfg, changes)
+
+
+def delete_item(project_url: str, collection_id: str, feature_id: int, authcfg: str) -> None:
+    send("DELETE", f"{project_url}/collections/{collection_id}/items/{feature_id}", authcfg)

@@ -11,7 +11,11 @@ green_map/          # el paquete que se instala en QGIS (lo que va en el ZIP)
 ├── dock.py         # panel: sesión, proyecto, capas, actualización
 ├── auth.py         # inicio de sesión por 127.0.0.1 y almacén de QGIS
 ├── api.py          # peticiones (QgsBlockingNetworkRequest + authcfg)
-├── layers.py       # capas OAPIF, formularios (ValueMap), auto-refresco, mapa base, reconexión, acción web
+├── layers.py       # capas OAPIF (creadas en paralelo), formularios (ValueMap), mapa base, reconexión, acción web
+├── refresh.py      # recarga solo de las capas que cambian (huellas de /revisions)
+├── conflicts.py    # avisos de conflicto (gm_version) mientras editas y al guardar
+├── offline.py      # sin conexión: GeoPackage con QgsOfflineEditing y subida con la API
+├── history.py      # ventana «Historial» de un elemento (acción de la capa)
 ├── styles.py       # simbología y etiquetas desde /style
 ├── importer.py     # importar una capa: exportar, mapeo recordado, informe
 ├── import_dialog.py # diálogo «Importar datos»

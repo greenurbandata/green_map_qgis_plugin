@@ -21,6 +21,8 @@ from qgis.PyQt.QtWidgets import (
     QCheckBox,
     QComboBox,
     QDockWidget,
+    QFileDialog,
+    QMessageBox,
     QGroupBox,
     QHBoxLayout,
     QLabel,
@@ -33,7 +35,7 @@ from qgis.PyQt.QtWidgets import (
     QWidget,
 )
 
-from . import api, auth, layers, settings, styles, ui
+from . import api, auth, layers, offline, settings, styles, ui
 from .i18n import language, tr
 
 
@@ -63,10 +65,11 @@ def _expired(value: str) -> bool:
 
 
 class GreenMapDock(QDockWidget):
-    def __init__(self, iface, parent=None, error_watcher=None):
+    def __init__(self, iface, parent=None, error_watcher=None, revision_watcher=None):
         super().__init__(tr("dock_title"), parent)
         self.iface = iface
         self.error_watcher = error_watcher
+        self.revision_watcher = revision_watcher
         self.setObjectName("GreenMapDock")
         self.login_flow: auth.BrowserLogin | None = None
         self.projects: list[dict] = []
@@ -74,6 +77,7 @@ class GreenMapDock(QDockWidget):
         self._build()
         self.web_input.setText(settings.web_url())
         self.refresh_input.setValue(settings.refresh_minutes())
+        self.refresh_input.valueChanged.connect(self._on_refresh_changed)
         self.styles_check.setChecked(settings.flag("apply_styles", True))
         self.labels_check.setChecked(settings.flag("show_labels", False))
         index = self.basemap_combo.findData(settings.get("basemap", "osm"))
@@ -154,6 +158,17 @@ class GreenMapDock(QDockWidget):
         row.addWidget(self.reload_button)
         project_layout.addLayout(row)
 
+        # Cargar solo una zona (zona verde, distrito o zona de actuación).
+        self.scope_row = QWidget(self.project_box)
+        scope_layout = QHBoxLayout(self.scope_row)
+        scope_layout.setContentsMargins(0, 0, 0, 0)
+        scope_layout.addWidget(QLabel(tr("scope"), self.scope_row))
+        self.scope_combo = QComboBox(self.scope_row)
+        self.scope_combo.setToolTip(tr("scope_tip"))
+        self.scope_combo.currentIndexChanged.connect(lambda _i: self._fill_layers())
+        scope_layout.addWidget(self.scope_combo, 1)
+        project_layout.addWidget(self.scope_row)
+
         layers_header = QHBoxLayout()
         layers_header.addWidget(ui.bold(QLabel(tr("layers"), self.project_box)))
         layers_header.addStretch(1)
@@ -181,9 +196,17 @@ class GreenMapDock(QDockWidget):
         self.import_button.clicked.connect(self.open_import)
         self.web_button = ui.icon_button("mActionLink", tr("manage_tokens"), self.project_box)
         self.web_button.clicked.connect(self._open_web)
-        for button in (self.forms_button, self.import_button, self.web_button):
+        self.offline_button = ui.icon_button("mActionOfflineEditingConvert", tr("offline_tip"), self.project_box)
+        self.offline_button.clicked.connect(self.go_offline)
+        self.sync_button = ui.icon_button("mActionOfflineEditingSync", tr("sync_tip"), self.project_box)
+        self.sync_button.clicked.connect(self.synchronize)
+        for button in (self.forms_button, self.import_button, self.offline_button, self.sync_button,
+                       self.web_button):
             actions.addWidget(button)
         project_layout.addLayout(actions)
+        self.offline_label = ui.muted(QLabel(tr("offline_state"), self.project_box))
+        self.offline_label.setWordWrap(True)
+        project_layout.addWidget(self.offline_label)
         self.hint_label = ui.muted(QLabel(tr("hint_edit"), self.project_box))
         self.hint_label.setWordWrap(True)
         project_layout.addWidget(self.hint_label)
@@ -280,6 +303,18 @@ class GreenMapDock(QDockWidget):
         self.project_box.setVisible(logged)
         self.project_box.setEnabled(logged and not waiting)
         self.web_button.setEnabled(bool(settings.web_url()))
+        self.update_offline_state()
+
+    def update_offline_state(self) -> None:
+        """«Sincronizar» solo con capas sin conexión; «Sin conexión», con capas
+        de Green Map cargadas y si se puede editar."""
+        offline_now = offline.is_offline_project()
+        project = self.current_project() if hasattr(self, "project_combo") else None
+        can_edit = bool(project and project.get("can_edit"))
+        self.sync_button.setVisible(offline_now)
+        self.offline_button.setVisible(can_edit and not offline_now)
+        self.offline_button.setEnabled(bool(project and layers.green_map_layers()))
+        self.offline_label.setVisible(offline_now)
 
     def _on_visible(self, visible: bool) -> None:
         if visible and not self._projects_loaded and settings.authcfg():
@@ -395,13 +430,61 @@ class GreenMapDock(QDockWidget):
         self.hint_label.setVisible(bool(project.get("can_edit")))
         # Importar: los roles que editan el inventario con un acceso de edición.
         self.import_button.setVisible(bool(project.get("can_edit")))
+        self.update_offline_state()
+        self._fill_scopes(project)
+        self._fill_layers()
+
+    def _fill_scopes(self, project: dict) -> None:
+        """Zonas por las que filtrar la carga. Sin zonas (o con una API
+        anterior), la fila no sale."""
         try:
             with _busy():
-                collections = api.collections(project["url"], settings.authcfg())
+                found = api.scopes(project["url"], settings.authcfg())
+        except api.ApiError as exc:
+            if exc.unauthorized:
+                self._api_failed(exc)
+                return
+            found = {}
+        self.scope_combo.blockSignals(True)
+        self.scope_combo.clear()
+        self.scope_combo.addItem(tr("scope_all"), "")
+        for key in ("green_zones", "districts", "zones"):
+            entries = found.get(key) or []
+            if entries:
+                self.scope_combo.insertSeparator(self.scope_combo.count())
+            for entry in entries:
+                self.scope_combo.addItem(f"{tr('scope_' + key)}: {entry['label']}", entry["scope"])
+        self.scope_combo.setCurrentIndex(0)
+        self.scope_combo.blockSignals(False)
+        self.scope_row.setVisible(self.scope_combo.count() > 1)
+
+    def current_scope(self) -> tuple[str, str]:
+        """(zona, nombre) elegida para cargar, o ("", "") para todo el proyecto."""
+        scope = self.scope_combo.currentData() or ""
+        if not scope:
+            return "", ""
+        label = self.scope_combo.currentText().split(": ", 1)[-1]
+        return scope, label
+
+    def current_url(self) -> str:
+        project = self.current_project()
+        return api.scoped_url(project["url"], self.current_scope()[0]) if project else ""
+
+    def _fill_layers(self) -> None:
+        self.layer_list.clear()
+        project = self.current_project()
+        if not project:
+            return
+        url = self.current_url()
+        try:
+            with _busy():
+                collections = api.collections(url, settings.authcfg())
         except api.ApiError as exc:
             self._api_failed(exc)
             return
-        loaded = {lyr.customProperty(layers.PROP_COLLECTION) for lyr in layers.loaded_layers(project["id"])}
+        # Ya cargada desde la misma dirección (todo el proyecto o la misma zona).
+        loaded = {lyr.customProperty(layers.PROP_COLLECTION) for lyr in layers.loaded_layers(project["id"])
+                  if layers.remote_url(lyr) == url}
         for collection in collections:
             title = collection.get("title") or collection["id"]
             extra = collection.get("x-green-map") or {}
@@ -428,30 +511,49 @@ class GreenMapDock(QDockWidget):
             if self.layer_list.item(i).checkState() == Qt.CheckState.Checked
         ]
 
-    def _apply_form(self, layer, project: dict, collection_id: str) -> bool:
+    def _bundle(self, project_url: str, collection_ids: list[str]) -> dict:
+        """Formularios y estilos de varias capas en una petición (API desde
+        2026-12-03). Con una API anterior, vacío: se piden capa a capa."""
+        wanted = [cid for cid in collection_ids if cid]
+        if not wanted:
+            return {}
         try:
-            form = api.layer_form(project["url"], collection_id, settings.authcfg(), language())
+            return api.qgis_layers(project_url, wanted, settings.authcfg(), language()) or {}
         except api.ApiError as exc:
             if exc.unauthorized:
                 raise
-            self._message(tr("form_failed", layer=layer.name(), error=str(exc)), Qgis.MessageLevel.Warning)
-            return False
-        layers.apply_form(layer, form)
-        return True
+            return {}
 
-    def _apply_style(self, layer, project: dict, collection_id: str) -> None:
-        if self.styles_check.isChecked():
+    def _apply_form(self, layer, project: dict, collection_id: str, bundle: dict | None = None) -> bool:
+        form = (bundle or {}).get("forms", {}).get(collection_id)
+        if form is None:
             try:
-                doc = api.layer_style(project["url"], collection_id, settings.authcfg(), language())
+                form = api.layer_form(project["url"], collection_id, settings.authcfg(), language())
             except api.ApiError as exc:
                 if exc.unauthorized:
                     raise
-                self._message(tr("style_failed", layer=layer.name(), error=str(exc)), Qgis.MessageLevel.Warning)
-                doc = None
+                self._message(tr("form_failed", layer=layer.name(), error=str(exc)), Qgis.MessageLevel.Warning)
+                return False
+        layers.apply_form(layer, form)
+        return True
+
+    def _apply_style(self, layer, project: dict, collection_id: str, bundle: dict | None = None) -> None:
+        if self.styles_check.isChecked():
+            doc = (bundle or {}).get("styles", {}).get(collection_id)
+            if doc is None:
+                try:
+                    doc = api.layer_style(project["url"], collection_id, settings.authcfg(), language())
+                except api.ApiError as exc:
+                    if exc.unauthorized:
+                        raise
+                    self._message(tr("style_failed", layer=layer.name(), error=str(exc)),
+                                  Qgis.MessageLevel.Warning)
+                    doc = None
             if doc:
                 styles.apply_style(layer, doc)
         styles.set_labels(layer, self.labels_check.isChecked())
         layers.add_web_action(layer, settings.web_url(), tr("open_in_web"))
+        layers.add_history_action(layer, tr("history_action"))
 
     def _on_labels_toggled(self, enabled: bool) -> None:
         settings.set_value("show_labels", enabled)
@@ -487,12 +589,18 @@ class GreenMapDock(QDockWidget):
         projects = set()
         try:
             with _busy():
+                by_url: dict[str, list] = {}
                 for layer in targets:
-                    url = layers.project_url(layer)
-                    collection_id = layer.customProperty(layers.PROP_COLLECTION)
-                    if url and collection_id:
-                        self._apply_form(layer, {"url": url}, collection_id)
-                        projects.add(layer.customProperty(layers.PROP_PROJECT))
+                    by_url.setdefault(layers.project_url(layer), []).append(layer)
+                for url, url_layers in by_url.items():
+                    if not url:
+                        continue
+                    bundle = self._bundle(url, [lyr.customProperty(layers.PROP_COLLECTION) for lyr in url_layers])
+                    for layer in url_layers:
+                        collection_id = layer.customProperty(layers.PROP_COLLECTION)
+                        if collection_id:
+                            self._apply_form(layer, {"url": url}, collection_id, bundle)
+                            projects.add(layer.customProperty(layers.PROP_PROJECT))
                 for id_project in projects:
                     layers.link_risks_to_trees(id_project, tr("risk_relation"))
         except api.ApiError as exc:
@@ -505,34 +613,43 @@ class GreenMapDock(QDockWidget):
         minutes = self.refresh_input.value()
         settings.set_value("refresh_minutes", minutes)
         settings.set_value("last_project", project["id"])
-        first_load = not layers.loaded_layers(project["id"])
+        scope, scope_label = self.current_scope()
+        url = api.scoped_url(project["url"], scope)
+        source = dict(project, url=url)
+        first_load = not layers.loaded_layers(project["id"]) or bool(scope)
         empty_project = not QgsProject.instance().mapLayers()
         created = []
         try:
             with _busy():
-                for collection in self._checked_collections():
-                    layer = layers.create_layer(project["url"], project["id"], collection, settings.authcfg())
+                pairs = layers.create_layers(url, project["id"], self._checked_collections(),
+                                             settings.authcfg(), scope_label)
+                for collection, layer in pairs:
                     if not layer.isValid():
                         self._message(tr("layer_failed", layer=layer.name()), Qgis.MessageLevel.Warning)
                         continue
-                    self._apply_form(layer, project, collection["id"])
-                    layers.set_auto_refresh(layer, minutes)
                     created.append(layer)
+                bundle = self._bundle(url, [lyr.customProperty(layers.PROP_COLLECTION)
+                                            for lyr in created])
                 for layer in created:
+                    collection_id = layer.customProperty(layers.PROP_COLLECTION)
+                    self._apply_form(layer, source, collection_id, bundle)
                     # Ya en el proyecto o no: el estilo necesita la geometría de la capa.
-                    self._apply_style(layer, project, layer.customProperty(layers.PROP_COLLECTION))
+                    self._apply_style(layer, source, collection_id, bundle)
+                    self._prepare_refresh(layer, minutes)
         except api.ApiError as exc:
             self._api_failed(exc)
             return
         if created:
-            layers.add_to_project(created, project["name"])
+            group = f"{project['name']} · {scope_label}" if scope_label else project["name"]
+            layers.add_to_project(created, group)
             layers.link_risks_to_trees(project["id"], tr("risk_relation"))
             if empty_project and self.basemap_combo.currentData():
                 self.add_basemap()
             if first_load:
                 self._zoom_to(created)
             self._message(tr("loaded", count=len(created), project=project["name"]), Qgis.MessageLevel.Success)
-        self._on_project_changed()
+        self._fill_layers()
+        self.update_offline_state()
 
     def open_import(self) -> None:
         project = self.current_project()
@@ -555,17 +672,98 @@ class GreenMapDock(QDockWidget):
         count = 0
         try:
             with _busy():
+                bundle = self._bundle(project["url"], [lyr.customProperty(layers.PROP_COLLECTION)
+                                                       for lyr in loaded])
                 for layer in loaded:
                     collection_id = layer.customProperty(layers.PROP_COLLECTION)
-                    if self._apply_form(layer, project, collection_id):
+                    if self._apply_form(layer, project, collection_id, bundle):
                         count += 1
-                    self._apply_style(layer, project, collection_id)
-                    layers.set_auto_refresh(layer, minutes)
+                    self._apply_style(layer, project, collection_id, bundle)
+                    if not layers.is_offline(layer):
+                        self._prepare_refresh(layer, minutes)
                 layers.link_risks_to_trees(project["id"], tr("risk_relation"))
         except api.ApiError as exc:
             self._api_failed(exc)
             return
         self._message(tr("forms_updated", count=count), Qgis.MessageLevel.Success)
+
+    # --- sin conexión -------------------------------------------------------------------
+    def go_offline(self) -> None:
+        project = self.current_project()
+        if not project:
+            return
+        targets = [lyr for lyr in layers.green_map_layers()
+                   if lyr.customProperty(layers.PROP_PROJECT) == str(project["id"])]
+        if not targets:
+            self._message(tr("no_loaded_layers"))
+            return
+        if any(lyr.isEditable() for lyr in targets):
+            self._message(tr("offline_editing"), Qgis.MessageLevel.Warning)
+            return
+        default = f"green_map_{project['id']}_{datetime.now():%Y%m%d}.gpkg"
+        path, _filter = QFileDialog.getSaveFileName(self, tr("offline_file"), default, "GeoPackage (*.gpkg)")
+        if not path:
+            return
+        if not path.lower().endswith(".gpkg"):
+            path += ".gpkg"
+        folder, name = path.replace("\\", "/").rsplit("/", 1)
+        try:
+            with _busy():
+                offline.go_offline(targets, folder, name, tr("offline_suffix"))
+        except offline.OfflineError:
+            self._message(tr("offline_failed"), Qgis.MessageLevel.Critical, 10)
+            return
+        self.update_offline_state()
+        self._fill_layers()
+        self._message(tr("offline_done", count=len(targets)), Qgis.MessageLevel.Success, 15)
+
+    def synchronize(self) -> None:
+        if not settings.authcfg():
+            self._message(tr("sync_login"), Qgis.MessageLevel.Warning)
+            return
+        if any(lyr.isEditable() for lyr in layers.offline_layers()):
+            self._message(tr("sync_editing"), Qgis.MessageLevel.Warning)
+            return
+        try:
+            with _busy():
+                result = offline.synchronize(self._confirm_overwrite)
+        except offline.OfflineError:
+            self._message(tr("sync_cancelled"), Qgis.MessageLevel.Info, 10)
+            return
+        except api.ApiError as exc:
+            self._api_failed(exc)
+            return
+        if result.errors:
+            self._message(tr("sync_errors", count=len(result.errors), errors="; ".join(result.errors[:5])),
+                          Qgis.MessageLevel.Critical, 0)
+        else:
+            self.reconnect_layers(force=True)
+            minutes = self.refresh_input.value()
+            for layer in layers.green_map_layers():
+                self._prepare_refresh(layer, minutes)
+            self._message(tr("sync_done", count=result.uploaded), Qgis.MessageLevel.Success, 10)
+        self.update_offline_state()
+        self._fill_layers()
+
+    def _confirm_overwrite(self, conflicts: list) -> bool:
+        ids = ", ".join(f"{c.layer.name()} {c.id}" for c in conflicts[:10]) + ("…" if len(conflicts) > 10 else "")
+        answer = QMessageBox.question(
+            self, tr("conflict_title"), tr("sync_conflicts", count=len(conflicts), ids=ids),
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No, QMessageBox.StandardButton.No)
+        return answer == QMessageBox.StandardButton.Yes
+
+    def _prepare_refresh(self, layer, minutes: int) -> None:
+        """Actualización de la capa: la del vigilante de huellas (solo lo que
+        cambia) o, sin él, la recarga periódica de QGIS."""
+        if self.revision_watcher is not None:
+            self.revision_watcher.prepare(layer)
+        else:
+            layers.set_auto_refresh(layer, minutes)
+
+    def _on_refresh_changed(self, minutes: int) -> None:
+        settings.set_value("refresh_minutes", minutes)
+        if self.revision_watcher is not None:
+            self.revision_watcher.set_minutes(minutes)
 
     def _zoom_to(self, created: list) -> None:
         canvas = self.iface.mapCanvas()

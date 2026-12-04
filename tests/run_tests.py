@@ -361,6 +361,87 @@ def test_open_in_web_action():
     assert "Feature" in actions[0].actionScopes()
 
 
+HISTORY = {"collection": "vegetation", "id": 7, "available": True, "changes": [
+    {"at": "2026-12-03T10:30:00+00:00", "action": "update", "source": "qgis",
+     "actor": {"type": "user", "id": 5, "name": "Ana Pons"},
+     "fields": [{"name": "status", "old": "good", "new": "bad"},
+                {"name": "geom", "old": None, "new": None}]},
+    {"at": "2026-12-01T08:00:00+00:00", "action": "insert", "source": "mergin",
+     "actor": None, "fields": []},
+    {"at": "2026-11-30T08:00:00+00:00", "action": "delete", "source": None,
+     "actor": None, "fields": []},
+]}
+
+
+def test_history_action_runs_the_history_window():
+    from qgis.core import QgsExpression, QgsExpressionContext, QgsExpressionContextUtils
+
+    from green_map import history
+
+    layer = _memory_layer()
+    layers.apply_form(layer, FORM)
+    layer.setCustomProperty(layers.PROP_PROJECT, "3")
+    layer.setCustomProperty(layers.PROP_COLLECTION, "vegetation")
+    layers.add_web_action(layer, "https://app.example.test/", "Abrir en Green Map")
+    layers.add_history_action(layer, "Historial")
+    layers.add_history_action(layer, "Historial")  # sin duplicar
+    actions = layer.actions().actions()
+    assert len(actions) == 2
+    action = next(a for a in actions if a.command() == layers.HISTORY_COMMAND)
+    assert action.shortTitle() == "Historial" and "Feature" in action.actionScopes()
+
+    # La orden, con las expresiones resueltas, es Python válido y llama a
+    # show_history con la capa y el id.
+    from qgis.core import QgsFeature
+
+    feature = QgsFeature(layer.fields())
+    feature.setAttribute("id", 7)
+    context = QgsExpressionContext(QgsExpressionContextUtils.globalProjectLayerScopes(layer))
+    context.setFeature(feature)
+    code = QgsExpression.replaceExpressionText(action.command(), context)
+    calls = []
+    original = history.show_history
+    history.show_history = lambda layer_id, fid: calls.append((layer_id, fid))
+    try:
+        exec(code, {})  # noqa: S102 - la orden de la acción
+    finally:
+        history.show_history = original
+    assert calls == [(layer.id(), "7")]
+
+    # Ventana con los cambios: nombres del formulario y etiquetas de los desplegables.
+    QgsProject.instance().addMapLayer(layer)
+    requested = []
+    saved = (history.api.get_json, history.settings.authcfg, history.layers.remote_url)
+    history.api.get_json = lambda url, authcfg: requested.append((url, authcfg)) or HISTORY
+    history.settings.authcfg = lambda: "abc1234"
+    history.layers.remote_url = lambda lyr: "https://api.example.test/api/v1/ogc/projects/3"
+    try:
+        dialog = history.show_history(layer.id(), "7")
+    finally:
+        history.api.get_json, history.settings.authcfg, history.layers.remote_url = saved
+        QgsProject.instance().removeMapLayer(layer.id())
+    assert requested == [("https://api.example.test/api/v1/ogc/projects/3/collections/vegetation"
+                          "/items/7/history", "abc1234")]
+    table = dialog.table
+    assert table.rowCount() == 3
+    assert table.item(0, 1).text() == "Ana Pons" and table.item(0, 2).text() == "QGIS"
+    tr = history.tr
+    assert table.item(0, 3).text() == tr("history_action_update")
+    assert table.item(0, 4).text() == f"Estado: Bueno → Bueno (bad)\n{tr('history_geometry')}"
+    assert table.item(1, 1).text() == "Mergin Maps"
+    assert table.item(1, 3).text() == tr("history_action_insert")
+    assert table.item(2, 1).text() == tr("history_outside") and table.item(2, 2).text() == "—"
+    dialog.close()
+
+    # Sin la tabla en la BD, o sin cambios: un aviso en lugar de la tabla.
+    off = history.HistoryDialog("x", {"available": False, "changes": []}, None)
+    assert off.note.text() == history.tr("history_not_available") and not off.table.isVisibleTo(off)
+    empty = history.HistoryDialog("x", {"available": True, "changes": []}, None)
+    assert empty.note.text() == history.tr("history_empty")
+    assert history.format_date("x") == "x" and history.describe_fields(
+        {"fields": [{"name": "size", "old": None, "new": True}]}, None) == f"size: ∅ → {history.tr('yes')}"
+
+
 def test_reconnect_changes_only_the_authentication():
     from qgis.core import QgsDataSourceUri
 
@@ -541,6 +622,235 @@ def test_import_against_api():
     lon, lat = geom["coordinates"][:2]
     assert -1.0 < lon < 0.0 and 39.0 < lat < 40.0, geom
     print(f"   importados: {[(r['type'], r['observations']) for r in rows]}, geom={geom['type']}")
+
+
+# --- rendimiento (0.6.0): carga en paralelo y recarga solo de lo que cambia -----------
+def test_parallel_load_bundle_and_revisions_against_api():
+    if not API:
+        print("   (sin --api: se omite)")
+        return
+    import time
+
+    from green_map import api, layers, refresh
+
+    project = api.projects(API, "")[0]
+    collections = api.collections(project["url"], "")
+    start = time.perf_counter()
+    pairs = layers.create_layers(project["url"], project["id"], collections, "")
+    elapsed = time.perf_counter() - start
+    assert [c["id"] for c, _ in pairs] == [c["id"] for c in collections]
+    assert all(layer.isValid() for _, layer in pairs)
+    # Cada capa sabe qué huella sigue (las zonas que son puntos, la de `zones`).
+    by_id = {c["id"]: layer for c, layer in pairs}
+    if "zone_points" in by_id:
+        assert by_id["zone_points"].customProperty(layers.PROP_REVISION) == "zones"
+    bundle = api.qgis_layers(project["url"], list(by_id), "", "es")
+    assert set(bundle["forms"]) <= set(by_id) and "vegetation" in bundle["styles"]
+    print(f"   {len(pairs)} capas en paralelo en {elapsed:.1f}s; formularios y estilos en 1 petición")
+
+    QgsProject.instance().clear()
+    layers.add_to_project([layer for _, layer in pairs], project["name"])
+    watcher = refresh.RevisionWatcher()
+    url = project["url"]
+    revisions = api.get_json(api.revisions_url(url), "")["revisions"]
+    assert watcher.apply(url, revisions) == []  # la primera vez solo se apunta
+    changed = dict(revisions, vegetation="otra-huella")
+    reloaded = watcher.apply(url, changed)
+    assert [layer.customProperty(layers.PROP_COLLECTION) for layer in reloaded] == ["vegetation"]
+    # Una capa en edición no se recarga (perdería lo no guardado).
+    by_id["vegetation"].startEditing()
+    assert watcher.apply(url, dict(changed, vegetation="tercera")) == []
+    by_id["vegetation"].rollBack()
+    # Sin la recarga periódica de QGIS: la hace el vigilante.
+    from qgis.core import Qgis
+    watcher.prepare(by_id["vegetation"])
+    assert by_id["vegetation"].autoRefreshMode() == Qgis.AutoRefreshMode.Disabled
+    watcher.stop()
+    QgsProject.instance().clear()
+
+
+# --- 0.7.0: cargar una zona, sin conexión y conflictos -------------------------------
+def test_version_field_is_hidden_and_scoped_url():
+    from green_map import api
+
+    layer = QgsVectorLayer("Point?crs=EPSG:4326&field=id:integer&field=gm_version:string", "x", "memory")
+    layers.apply_form(layer, {"fields": [{"name": "gm_version", "alias": "gm_version", "read_only": True,
+                                          "hidden": True}]})
+    assert layer.editorWidgetSetup(layer.fields().indexOf("gm_version")).type() == "Hidden"
+    assert api.scoped_url("https://a/ogc/projects/3", "gz-1") == "https://a/ogc/projects/3/in/gz-1"
+    assert api.scoped_url("https://a/ogc/projects/3", "") == "https://a/ogc/projects/3"
+
+
+def _fake_api() -> str | None:
+    """El servicio de pruebas con datos en memoria (`/__edits`, `/__set`): las
+    pruebas de escritura solo se hacen contra él."""
+    if not API:
+        return None
+    from green_map import api
+
+    root = API.split("/api/v1")[0]
+    try:
+        api.get_json(f"{root}/__edits")
+    except api.ApiError:
+        return None
+    api.send("POST", f"{root}/__reset")
+    QgsProject.instance().clear()
+    return root
+
+
+def _furniture(project_url=None):
+    from green_map import api
+
+    project = api.projects(API, "")[0]
+    url = project_url or project["url"]
+    collection = next(c for c in api.collections(url, "") if c["id"] == "furniture")
+    layer = layers.create_layers(url, project["id"], [collection], "", "Norte" if project_url else "")[0][1]
+    QgsProject.instance().addMapLayer(layer)
+    return project, layer
+
+
+def test_history_against_api():
+    root = _fake_api()
+    if not root:
+        print("   (sin el servicio de pruebas: se omite)")
+        return
+    from green_map import history
+
+    _, layer = _furniture()
+    feature = next(layer.getFeatures())
+    real = history.api.get_json
+    saved = history.settings.authcfg
+    history.settings.authcfg = lambda: "sin-almacen"  # el servicio de pruebas no pide sesión
+    history.api.get_json = lambda url, authcfg: real(url, "")
+    try:
+        dialog = history.show_history(layer.id(), str(feature["id"]))
+    finally:
+        history.api.get_json, history.settings.authcfg = real, saved
+    assert dialog.table.rowCount() == 1
+    assert dialog.table.item(0, 1).text() == "Ana Pons"
+    assert dialog.table.item(0, 4).text() == history.tr("history_geometry")
+    dialog.close()
+
+
+def test_scoped_load_against_api():
+    root = _fake_api()
+    if not root:
+        print("   (sin el servicio de pruebas: se omite)")
+        return
+    from green_map import api
+
+    project = api.projects(API, "")[0]
+    found = api.scopes(project["url"], "")
+    assert found["districts"] == [{"scope": "d-3", "label": "Norte"}]
+    _, whole = _furniture()
+    _, scoped = _furniture(api.scoped_url(project["url"], "d-3"))
+    # El servicio de pruebas, con zona, solo devuelve el primero.
+    assert whole.featureCount() == 3 and scoped.featureCount() == 1
+    assert scoped.name().endswith("· Norte") and scoped.customProperty(layers.PROP_SCOPE) == "Norte"
+    assert layers.project_url(scoped).endswith("/in/d-3")
+    QgsProject.instance().clear()
+
+
+def test_conflicts_against_api():
+    root = _fake_api()
+    if not root:
+        print("   (sin el servicio de pruebas: se omite)")
+        return
+    from green_map import api, conflicts
+
+    _, layer = _furniture()
+    guard = conflicts.ConflictGuard()
+    guard.watch(layer)
+    fields = layer.fields()
+    obs = fields.indexOf("observations")
+    by_id = {f["id"]: f.id() for f in layer.getFeatures()}
+    layer.startEditing()
+    layer.changeAttributeValue(by_id[1], obs, "mío 1")
+    layer.changeAttributeValue(by_id[2], obs, "mío 2")
+    # Nadie más lo ha tocado: sin avisos.
+    assert guard.check_pending() == []
+    # Otra persona cambia el 1 en la web.
+    api.send("POST", f"{root}/__set?collection=furniture&id=1&field=street&value=Calle%20Nueva")
+    layer.changeAttributeValue(by_id[1], obs, "mío 1 bis")
+    found = guard.check_pending()
+    assert [c.id for c in found] == [1]
+    # Al guardar: «Quedarme con los suyos» → el 1 queda como en Green Map, el 2 con lo mío.
+    guard.ask = lambda lyr, items: conflicts.THEIRS
+    assert layer.commitChanges(), layer.commitErrors()
+    assert guard.last_result[0] == conflicts.THEIRS and [c.id for c in guard.last_result[1]] == [1]
+    edits = api.get_json(f"{root}/__edits?reset=1")
+    assert ["update", "furniture", 2, {"observations": "mío 2"}] in edits
+    # El 1 se guarda con el valor de Green Map (vacío), no con el mío.
+    assert not any(e[2] == 1 and str((e[3] or {}).get("observations")).startswith("mío") for e in edits), edits
+    # «Guardar los míos»: se sobrescribe.
+    layer.dataProvider().reloadData()
+    by_id = {f["id"]: f.id() for f in layer.getFeatures()}
+    api.send("POST", f"{root}/__set?collection=furniture&id=3&field=street&value=Otra")
+    layer.startEditing()
+    layer.changeAttributeValue(by_id[3], obs, "mío 3")
+    guard.ask = lambda lyr, items: conflicts.MINE
+    assert layer.commitChanges(), layer.commitErrors()
+    assert guard.last_result[0] == conflicts.MINE
+    assert ["update", "furniture", 3, {"observations": "mío 3"}] in api.get_json(f"{root}/__edits?reset=1")
+    guard.stop()
+    QgsProject.instance().clear()
+
+
+def test_offline_roundtrip_against_api():
+    root = _fake_api()
+    if not root:
+        print("   (sin el servicio de pruebas: se omite)")
+        return
+    from qgis.core import QgsFeature, QgsGeometry, QgsPointXY
+
+    from green_map import api, offline
+
+    folder = tempfile.mkdtemp(prefix="green_map_offline_")
+    project, layer = _furniture()  # creada en paralelo (layers.create_layers)
+    layer.setCustomProperty(layers.PROP_REVISION, "furniture")
+    path = offline.go_offline([layer], folder, "campo.gpkg", " (sin conexión)")
+    assert offline.is_offline_project() and not layers.green_map_layers()
+    local = layers.offline_layers()[0]
+    assert local.customProperty(layers.PROP_COLLECTION) == "furniture"
+    assert layers.remote_url(local) == project["url"]
+    by_id = {f["id"]: f.id() for f in local.getFeatures()}
+    # Sin conexión: cambiar el 1, mover el 2, borrar el 3 y añadir uno nuevo.
+    local.startEditing()
+    local.changeAttributeValue(by_id[1], local.fields().indexOf("observations"), "en el campo")
+    local.changeGeometry(by_id[2], QgsGeometry.fromPointXY(QgsPointXY(-0.43, 39.15)))
+    local.deleteFeature(by_id[3])
+    new = QgsFeature(local.fields())
+    new.setAttribute("type", "Banco")
+    new.setGeometry(QgsGeometry.fromPointXY(QgsPointXY(-0.431, 39.151)))
+    local.addFeature(new)
+    assert local.commitChanges(), local.commitErrors()
+    changes = offline.pending_changes(path)
+    assert sorted((c.kind, c.id or 0) for c in changes) == [("add", 0), ("delete", 3), ("update", 1), ("update", 2)], \
+        [(c.kind, c.id, c.fid, c.attrs) for c in changes]
+    assert next(c for c in changes if c.id == 1).attrs == {"observations"}
+    assert next(c for c in changes if c.id == 2).geometry
+    # Otra persona cambia el 1 mientras tanto: con «No», no se sube nada.
+    api.send("POST", f"{root}/__set?collection=furniture&id=1&field=street&value=Calle%20Nueva")
+    try:
+        offline.synchronize(lambda items: False, "")
+        raise AssertionError("debía pararse por el conflicto")
+    except offline.OfflineError:
+        pass
+    assert api.get_json(f"{root}/__edits") == [] and offline.is_offline_project()
+    # Con «Sí»: se sube todo y las capas vuelven a estar conectadas.
+    result = offline.synchronize(lambda items: [c.id for c in items] == [1], "")
+    assert result.errors == [] and result.uploaded == 4 and result.restored, result
+    edits = api.get_json(f"{root}/__edits")
+    kinds = sorted((e[0], e[2]) for e in edits)
+    assert kinds == [("create", 4), ("delete", 3), ("update", 1), ("update", 2)], edits
+    assert ["update", "furniture", 1, {"observations": "en el campo"}] in edits
+    created = next(e for e in edits if e[0] == "create")
+    assert created[3]["type"] == "Banco" and "gm_version" not in created[3] and "fid" not in created[3]
+    online = layers.green_map_layers()
+    assert len(online) == 1 and online[0].providerType() == "OAPIF"
+    assert online[0].customProperty(layers.PROP_COLLECTION) == "furniture"
+    assert offline.pending_changes(path) == []
+    QgsProject.instance().clear()
 
 
 # --- contra un servicio de Green Map (opcional) ---------------------------------------
