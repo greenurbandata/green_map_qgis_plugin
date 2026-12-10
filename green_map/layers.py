@@ -8,6 +8,10 @@ formulario y actualización automática.
   con el valor que guarda la web.
 - Pestañas: si el formulario trae `groups` (riesgos: más de 200 campos), se
   monta en pestañas («Arrastrar y soltar»), con las secciones de la web.
+- Formulario avanzado (riesgos: el QML EVRA del cliente): si trae `layout` y
+  `widget`/`default` en los campos, form_spec.py pone pestañas y grupos que se
+  muestran según otro campo, casillas, números, fechas, selección múltiple,
+  valores por defecto y campos calculados.
 - Riesgos: con el arbolado y los riesgos del mismo proyecto cargados, una
   relación árbol → evaluaciones (`id` ↔ `id_tree`): la ficha del árbol
   enseña sus evaluaciones y el árbol de una evaluación se elige en el mapa.
@@ -41,6 +45,8 @@ from qgis.core import (
     QgsVectorLayer,
     QgsWkbTypes,
 )
+
+from . import form_spec
 
 PROP_PROJECT = "green_map/project"
 PROP_COLLECTION = "green_map/collection"
@@ -87,6 +93,8 @@ def apply_form(layer: QgsVectorLayer, form: dict) -> int:
         if field.get("hidden"):
             # Huella del elemento (avisos de conflicto): no se enseña.
             layer.setEditorWidgetSetup(index, QgsEditorWidgetSetup("Hidden", {}))
+        elif field.get("widget") and field["widget"].get("widget") != "select":
+            pass  # lo pone form_spec.apply_widgets
         elif options:
             entries = []
             if field.get("allow_null", True):
@@ -103,9 +111,17 @@ def apply_form(layer: QgsVectorLayer, form: dict) -> int:
             # Antes tenía desplegable y ahora no (lista vacía): texto libre.
             layer.setEditorWidgetSetup(index, QgsEditorWidgetSetup())
         done += 1
-    if form.get("groups"):
+    if form.get("layout"):
+        form_spec.apply_layout(config, fields, form["layout"])
+    elif form.get("groups"):
         _apply_tabs(config, fields, form["groups"])
     layer.setEditFormConfig(config)
+    if any(f.get("widget") for f in form.get("fields", [])):
+        form_spec.apply_widgets(layer, form["fields"])
+        form_spec.apply_defaults(layer, form["fields"])
+        trees = _collection_layer(layer.customProperty(PROP_PROJECT, ""), "vegetation")
+        if trees is not None:
+            form_spec.resolve_tree_defaults(layer, trees)
     return done
 
 
@@ -151,6 +167,8 @@ def link_risks_to_trees(id_project: int, name: str) -> QgsRelation | None:
     rel_id = risk_relation_id(id_project)
     current = manager.relation(rel_id)
     same_layers = current.referencingLayerId() == risks.id() and current.referencedLayerId() == trees.id()
+    # Código y especie del árbol vinculado como valor por defecto (form_spec).
+    form_spec.resolve_tree_defaults(risks, trees)
     if current.isValid() and same_layers:
         return current
     if current.isValid() or rel_id in manager.relations():

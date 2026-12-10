@@ -51,6 +51,7 @@ La web de Green Map enseña los dos enlaces en «Conexión con QGIS».
 | Historial de un elemento (`GET …/collections/{capa}/items/{id}/history`; acción de Python de la capa) | `green_map/history.py`, `green_map/layers.py` |
 | Sin conexión (`QgsOfflineEditing` para el GeoPackage; la subida la hace el complemento con la API) | `green_map/offline.py` |
 | Ayudas del formulario: bocadillos del campo «Árbol» y ocultarlo al elegir en el mapa | `green_map/form_helper.py` |
+| Formulario avanzado (riesgos, QML EVRA): controles, grupos con visibilidad, selección múltiple y valores por defecto (`layout`, `widget`, `default` del formulario de la API) | `green_map/form_spec.py` |
 
 El contrato de la API está en `green_map_saas_api/docs/ARCHITECTURE.md` (§ Conexión con QGIS) y las decisiones en `docs/DECISIONS.md` de la API y del front (2026-11-27).
 

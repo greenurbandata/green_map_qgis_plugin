@@ -3,7 +3,7 @@ name=Green Map
 qgisMinimumVersion=3.34
 description=Connect QGIS to your Green Map projects: layers, forms and live editing. / Conecta QGIS con tus proyectos de Green Map.
 about=Signs in to Green Map from the browser (no password in QGIS), lists your projects and loads their layers from the Green Map OGC API Features service, with the same icons, colours and drop-down forms as the web app and automatic refresh. Roles that edit the inventory can also edit from QGIS. Requires a Green Map account. / Inicia sesión en Green Map desde el navegador (sin contraseña en QGIS), muestra tus proyectos y carga sus capas desde el servicio OGC API Features de Green Map, con los mismos iconos, colores y desplegables que la web y actualización automática. Los roles que editan el inventario también pueden editar desde QGIS.
-version=0.7.0
+version=0.8.0
 author=Green Urban Data
 email=soporte@greenurbandata.com
 homepage=https://github.com/greenurbandata/green_map_qgis_plugin/blob/main/README.md
@@ -16,6 +16,7 @@ experimental=False
 deprecated=False
 hasProcessingProvider=no
 changelog=
+    0.8.0 Formulario de riesgos igual que el QML EVRA del cliente: sus pestañas, grupos que se muestran según otro campo, casillas Sí/No, números, fechas, selección múltiple, valores por defecto (fecha, cliente, código y especie del árbol) y los campos calculados de cada problema.
     0.7.0 Cargar solo una zona verde, un distrito o una zona de actuación (descarga solo esa parte). Trabajar sin conexión: las capas pasan a un GeoPackage y «Sincronizar» sube los cambios al volver. Avisos de conflicto: si otra persona ha cambiado en Green Map el elemento que editas, se avisa y al guardar eliges qué versión se queda. Historial: al identificar un elemento, «Historial» enseña quién lo cambió, cuándo, desde dónde y qué campos (requiere activar el historial en Green Map).
     0.6.0 Más rápido: las capas se cargan a la vez y los formularios y estilos llegan en una sola petición; cada minuto se buscan cambios y solo se recargan las capas que han cambiado. Se editan todas las capas salvo el área municipal (también distritos, zonas de actuación y setos). Las zonas de actuación que son un punto van en su propia capa. Se quita «Arbolado y riesgo» (las evaluaciones están en «Riesgos», relacionada con «Arbolado»).
     0.5.1 Corregido: los bocadillos del campo «Árbol» y ocultar el formulario al elegir el árbol en el mapa no se activaban en el formulario de QGIS.

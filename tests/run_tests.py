@@ -200,6 +200,57 @@ def test_form_groups_become_tabs():
     assert len(layer.editFormConfig().tabs()) == 2
 
 
+def test_advanced_form_widgets_layout_and_defaults():
+    """Formulario EVRA (QML del cliente): controles, grupos con visibilidad,
+    selección múltiple con su lista y campos calculados."""
+    from qgis.core import QgsExpressionContext, QgsExpressionContextUtils, QgsFeature
+
+    from green_map import form_spec
+
+    QgsProject.instance().clear()
+    layer = QgsVectorLayer("Point?crs=EPSG:4326&field=id:integer&field=Grietas:string&field=Pct:double"
+                           "&field=Clima:string&field=P1_A:string&field=P1_B:string&field=P1_R:string",
+                           "riesgos", "memory")
+    QgsProject.instance().addMapLayer(layer)
+    form = {"fields": [
+        {"name": "Grietas", "alias": "¿Grietas?", "widget": {"widget": "checkbox", "checked": "Sí", "unchecked": "No"}},
+        {"name": "Pct", "alias": "%", "widget": {"widget": "number", "min": 0, "max": 100, "step": 0.01, "precision": 2}},
+        {"name": "Clima", "alias": "Clima", "widget": {"widget": "multiselect", "list": "Prueba", "values": ["Hielo", "Nieve"]}},
+        {"name": "P1_A", "alias": "A", "options": [{"value": "x", "label": "x"}], "widget": {"widget": "select"}},
+        {"name": "P1_R", "alias": "R", "read_only": True, "widget": {"widget": "text"},
+         "default": {"expression": "CASE WHEN \"P1_A\" = 'x' THEN 'Alto' END", "apply_on_update": True}},
+    ], "layout": [
+        {"type": "tab", "label": "Uno", "items": [{"field": "Grietas"}, {"type": "group", "label": "Detalle",
+         "visibility": "\"Grietas\" = 'Sí'", "items": [{"field": "Pct"}, {"field": "falta"}]}]},
+        {"type": "tab", "label": "Dos", "items": [{"field": "Clima"}, {"field": "P1_A"}, {"field": "P1_R"}]},
+    ]}
+    layers.apply_form(layer, form)
+    idx = layer.fields().indexOf
+    assert layer.editorWidgetSetup(idx("Grietas")).type() == "CheckBox"
+    assert layer.editorWidgetSetup(idx("Pct")).config()["Max"] == 100
+    relation = layer.editorWidgetSetup(idx("Clima"))
+    assert relation.type() == "ValueRelation" and relation.config()["AllowMulti"] is True
+    lookup = QgsProject.instance().mapLayer(relation.config()["Layer"])
+    assert sorted(f["value"] for f in lookup.getFeatures()) == ["Hielo", "Nieve"]
+    assert QgsProject.instance().layerTreeRoot().findLayer(lookup.id()) is None  # privada
+    assert layer.editorWidgetSetup(idx("P1_A")).type() == "ValueMap"
+    tabs = layer.editFormConfig().tabs()
+    assert [t.name() for t in tabs] == ["Uno", "Dos"]
+    group = tabs[0].children()[1]
+    assert group.name() == "Detalle" and [c.name() for c in group.children()] == ["Pct"]
+    assert group.visibilityExpression().data().expression() == "\"Grietas\" = 'Sí'"
+    feature = QgsFeature(layer.fields())
+    feature.setAttribute("P1_A", "x")
+    ctx = QgsExpressionContext(QgsExpressionContextUtils.globalProjectLayerScopes(layer))
+    ctx.setFeature(feature)
+    assert layer.defaultValue(idx("P1_R"), feature, ctx) == "Alto"
+    # Otra vez: misma lista (no se duplica) y con los valores al día.
+    form["fields"][2]["widget"]["values"] = ["Hielo", "Nieve", "Viento"]
+    layers.apply_form(layer, form)
+    listas = [lyr for lyr in QgsProject.instance().mapLayers().values() if lyr.customProperty(form_spec.PROP_LIST, "")]
+    assert len(listas) == 1 and listas[0].featureCount() == 3
+
+
 def test_risks_are_related_to_their_trees():
     project = QgsProject.instance()
     project.clear()
