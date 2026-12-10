@@ -179,6 +179,17 @@ def test_apply_form_sets_aliases_dropdowns_and_read_only_fields():
     assert layer.editorWidgetSetup(fields.indexOf("id_zone")).type() != "ValueMap"
 
 
+def test_fields_with_suggestions_are_editable_unique_values():
+    layer = _memory_layer()
+    fields = layer.fields()
+    layers.apply_form(layer, {"fields": [{"name": "tree_code", "alias": "Código", "suggest": True}]})
+    setup = layer.editorWidgetSetup(fields.indexOf("tree_code"))
+    assert setup.type() == "UniqueValues" and setup.config()["Editable"] is True
+    # Si deja de tener sugerencias, vuelve a texto libre.
+    layers.apply_form(layer, {"fields": [{"name": "tree_code", "alias": "Código"}]})
+    assert layer.editorWidgetSetup(fields.indexOf("tree_code")).type() != "UniqueValues"
+
+
 def test_form_groups_become_tabs():
     from qgis.core import Qgis
 

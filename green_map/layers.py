@@ -107,8 +107,12 @@ def apply_form(layer: QgsVectorLayer, form: dict) -> int:
                 seen.add(label)
                 entries.append({label: str(option["value"])})
             layer.setEditorWidgetSetup(index, QgsEditorWidgetSetup("ValueMap", {"map": entries}))
-        elif layer.editorWidgetSetup(index).type() == "ValueMap":
-            # Antes tenía desplegable y ahora no (lista vacía): texto libre.
+        elif field.get("suggest"):
+            # Texto libre con valores ya usados: «Valores únicos» editable (sugiere
+            # los de la capa y deja escribir uno nuevo), como en la web.
+            layer.setEditorWidgetSetup(index, QgsEditorWidgetSetup("UniqueValues", {"Editable": True}))
+        elif layer.editorWidgetSetup(index).type() in ("ValueMap", "UniqueValues"):
+            # Antes tenía desplegable o sugerencias y ahora no: texto libre.
             layer.setEditorWidgetSetup(index, QgsEditorWidgetSetup())
         done += 1
     if form.get("layout"):
